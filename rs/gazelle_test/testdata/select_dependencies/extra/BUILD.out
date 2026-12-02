@@ -1,0 +1,9 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+
+rust_library(
+    name = "extra",
+    srcs = ["lib.rs"],
+    crate_name = "extra",
+    crate_root = "lib.rs",
+    edition = "2021",
+)

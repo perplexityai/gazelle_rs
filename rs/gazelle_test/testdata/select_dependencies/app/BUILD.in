@@ -1,0 +1,67 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+
+rust_library(
+    name = "with_list_and_select",
+    srcs = ["lib.rs"],
+    crate_name = "with_list_and_select",
+    crate_root = "lib.rs",
+    edition = "2021",
+    deps = [
+        "//extra",  # keep
+        "//stale",
+    ] + select({
+        "@platforms//os:linux": ["//linux"],
+        "@platforms//os:macos": ["//apple"],
+        "//conditions:default": [],
+    }),
+)
+
+rust_library(
+    name = "select_only_promoted",
+    srcs = ["promoted.rs"],
+    crate_name = "select_only_promoted",
+    crate_root = "promoted.rs",
+    edition = "2021",
+    deps = select({
+        "@platforms//os:macos": ["//apple"],
+        "//conditions:default": [],
+    }),
+)
+
+rust_library(
+    name = "select_only_drained",
+    srcs = ["drained.rs"],
+    crate_name = "select_only_drained",
+    crate_root = "drained.rs",
+    edition = "2021",
+    deps = [
+        "//stale",
+    ] + select({
+        "@platforms//os:macos": ["//apple"],
+        "//conditions:default": [],
+    }),
+)
+
+rust_library(
+    name = "multi_select",
+    srcs = ["multi.rs"],
+    crate_name = "multi_select",
+    crate_root = "multi.rs",
+    edition = "2021",
+    deps = select({
+        "@platforms//os:macos": ["//apple"],
+        "//conditions:default": [],
+    }) + select({
+        "@platforms//os:linux": ["//linux"],
+        "//conditions:default": [],
+    }),
+)
+
+rust_library(
+    name = "multi_list_preserved",
+    srcs = ["multi_list.rs"],
+    crate_name = "multi_list_preserved",
+    crate_root = "multi_list.rs",
+    edition = "2021",
+    deps = ["//stale"] + ["//extra"],
+)

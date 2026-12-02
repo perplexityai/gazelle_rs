@@ -51,22 +51,121 @@ func excludedRoot(cfg *rustConfig, rel, root string) bool {
 	return false
 }
 
+type parsedDeps struct {
+	base    *build.ListExpr
+	selects []*build.CallExpr
+	ok      bool
+}
+
+func flattenAdd(expr build.Expr, out *[]build.Expr) {
+	if bin, ok := expr.(*build.BinaryExpr); ok && bin.Op == "+" {
+		flattenAdd(bin.X, out)
+		flattenAdd(bin.Y, out)
+		return
+	}
+	*out = append(*out, expr)
+}
+
+func isStringList(expr build.Expr) (*build.ListExpr, bool) {
+	list, ok := expr.(*build.ListExpr)
+	if !ok {
+		return nil, false
+	}
+	for _, el := range list.List {
+		if _, ok := el.(*build.StringExpr); !ok {
+			return nil, false
+		}
+	}
+	return list, true
+}
+
+func isLiteralSelect(expr build.Expr) (*build.CallExpr, bool) {
+	call, ok := expr.(*build.CallExpr)
+	if !ok || len(call.List) == 0 {
+		return nil, false
+	}
+	ident, ok := call.X.(*build.Ident)
+	if !ok || ident.Name != "select" {
+		return nil, false
+	}
+	dict, ok := call.List[0].(*build.DictExpr)
+	if !ok {
+		return nil, false
+	}
+	for _, extra := range call.List[1:] {
+		if _, ok := extra.(*build.AssignExpr); !ok {
+			return nil, false
+		}
+	}
+	for _, entry := range dict.List {
+		if _, ok := entry.Key.(*build.StringExpr); !ok {
+			return nil, false
+		}
+		if _, ok := isStringList(entry.Value); !ok {
+			return nil, false
+		}
+	}
+	return call, true
+}
+
+// parseDepsExpr accepts a nil attribute, a single literal string list, or a `+`
+// chain of at most one literal string list and one or more literal select() calls.
+// Arbitrary calls, identifiers, and multi-list expressions stay opaque/preserved.
+func parseDepsExpr(expr build.Expr) parsedDeps {
+	if expr == nil {
+		return parsedDeps{ok: true}
+	}
+	var terms []build.Expr
+	flattenAdd(expr, &terms)
+	var out parsedDeps
+	for _, term := range terms {
+		if list, ok := isStringList(term); ok {
+			if out.base != nil {
+				return parsedDeps{}
+			}
+			out.base = list
+			continue
+		}
+		if sel, ok := isLiteralSelect(term); ok {
+			out.selects = append(out.selects, sel)
+			continue
+		}
+		return parsedDeps{}
+	}
+	out.ok = true
+	return out
+}
+
+func attrDepStrings(r *rule.Rule, attr string) []string {
+	parsed := parseDepsExpr(r.Attr(attr))
+	if !parsed.ok {
+		return r.AttrStrings(attr)
+	}
+	var out []string
+	if parsed.base != nil {
+		for _, el := range parsed.base.List {
+			out = append(out, el.(*build.StringExpr).Value)
+		}
+	}
+	for _, sel := range parsed.selects {
+		dict := sel.List[0].(*build.DictExpr)
+		for _, entry := range dict.List {
+			for _, el := range entry.Value.(*build.ListExpr).List {
+				out = append(out, el.(*build.StringExpr).Value)
+			}
+		}
+	}
+	return out
+}
+
 func exists(file string) bool { st, err := os.Stat(file); return err == nil && !st.IsDir() }
 func literalList(r *rule.Rule, attr string) bool {
 	expr := r.Attr(attr)
 	if expr == nil {
 		return true
 	}
-	list, ok := expr.(*build.ListExpr)
-	if !ok {
-		return false
-	}
-	for _, el := range list.List {
-		if _, ok := el.(*build.StringExpr); !ok {
-			return false
-		}
-	}
-	return true
+	_, ok := isStringList(expr)
+	return ok
 }
 
 // Computed dependencies are user-owned. Gazelle's default list merger only
@@ -81,8 +180,11 @@ func (v preservedDependency) Merge(other build.Expr) build.Expr {
 	return v.expr
 }
 
-// Seed existing resolution attributes so an incomplete extraction or a computed
-// dependency expression cannot turn an early Resolve return into a deletion.
+// Seed existing resolution attributes so an incomplete extraction or a
+// non-literal dependency expression cannot turn an early Resolve return into a
+// deletion. Literal select() expressions also use preservedDependency here
+// because Gazelle's default list merger cannot merge BinaryExpr values; when
+// Resolve runs, selectDepsValue replaces the seed.
 func seedResolveAttrs(dst, src *rule.Rule) {
 	if src == nil {
 		return
@@ -410,7 +512,7 @@ func (*rustLang) GenerateRules(args language.GenerateArgs) language.GenerateResu
 			continue
 		}
 		if p.existing != nil && (!literalList(p.existing, "deps") || !literalList(p.existing, "proc_macro_deps")) {
-			diagnostic(args.Config, "gazelle_rs: %s: %s has computed dependencies; declare a rust_test with crate_root = %q and its dependency expressions", args.Rel, p.name, p.root)
+			diagnostic(args.Config, "gazelle_rs: %s: %s has computed or conditional dependencies; declare a rust_test with crate_root = %q and its dependency expressions", args.Rel, p.name, p.root)
 			continue
 		}
 		name := p.name + "_test"
@@ -516,7 +618,7 @@ func (*rustLang) GenerateRules(args language.GenerateArgs) language.GenerateResu
 		if p.kind == "rust_test" {
 			names = append(names, fact.TestImports...)
 		}
-		preserve := p.existing != nil && (!literalList(p.existing, "deps") || !literalList(p.existing, "proc_macro_deps"))
+		preserve := p.existing != nil && (!parseDepsExpr(p.existing.Attr("deps")).ok || !parseDepsExpr(p.existing.Attr("proc_macro_deps")).ok)
 		result.Gen = append(result.Gen, r)
 		result.Imports = append(result.Imports, importData{names: names, preserve: preserve})
 	}

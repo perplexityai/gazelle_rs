@@ -127,7 +127,9 @@ proc-macro = true
 `, wantRule: true},
 		{name: "explicit_proc_macro", build: `rust_proc_macro(name = "custom", crate_name = "custom_macro", crate_root = "lib.rs", srcs = ["lib.rs"])`, source: "pub fn f() {}", wantRule: true},
 		{name: "computed_sources", build: `rust_library(name = "custom", crate_name = "pkg", crate_root = "lib.rs", srcs = glob(["*.rs"]))`, source: "pub fn f() {}"},
-		{name: "computed_deps", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"], deps = select({"//conditions:default": []}))`, source: "pub fn f() {}", wantRule: true, preserve: true},
+		{name: "select_deps", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"], deps = select({"//conditions:default": []}))`, source: "pub fn f() {}", wantRule: true, preserve: false},
+		{name: "computed_deps", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"], deps = platform_deps())`, source: "pub fn f() {}", wantRule: true, preserve: true},
+		{name: "multi_list_deps", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"], deps = ["//a"] + ["//b"])`, source: "pub fn f() {}", wantRule: true, preserve: true},
 		{name: "macro_module", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs", "auth.rs"], deps = ["//old"])`, source: `macro_rules! implementation_module { ($name:ident) => { mod $name; }; } implementation_module!(auth);`},
 		{name: "missing_module", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"], deps = ["//old"])`, source: "mod missing;"},
 		{name: "package_boundary", build: `rust_library(name = "custom", crate_root = "lib.rs", srcs = ["lib.rs"])`, source: "mod nested;", nestedPackage: true},
@@ -171,7 +173,7 @@ proc-macro = true
 				t.Fatalf("lost existing target ownership: %v", got.Gen)
 			}
 			if got.Imports[0].(importData).preserve != tc.preserve {
-				t.Fatal("computed dependencies were not preserved")
+				t.Fatalf("preserve = %v, want %v", got.Imports[0].(importData).preserve, tc.preserve)
 			}
 		})
 	}

@@ -26,9 +26,11 @@ func TestBazelCatalogResolution(t *testing.T) {
 		deps, macros           []string
 	}{
 		{name: "existing_version", source: `rust_library(name="app",deps=["@vendor//:wire-2"])`, imported: "wire", deps: []string{"@vendor//:wire-2"}},
+		{name: "existing_version_in_select", source: `rust_library(name="app",deps=select({"@platforms//os:macos":["@vendor//:wire-2"],"//conditions:default":[]}))`, imported: "wire", deps: []string{"@vendor//:wire-2"}},
 		{name: "existing_unversioned", source: `rust_library(name="app",deps=["@vendor//:wire"])`, imported: "wire", deps: []string{"@vendor//:wire-1"}},
 		{name: "renamed", source: `rust_library(name="app",aliases={"@vendor//:wire-2":"renamed"})`, imported: "renamed", deps: []string{"@vendor//:wire-2"}},
 		{name: "macro", source: `rust_library(name="app")`, imported: "derive", macros: []string{"//third_party:derive"}},
+		{name: "macro_in_deps_select", source: `rust_library(name="app",deps=select({"@platforms//os:linux":["//third_party:derive"],"//conditions:default":[]}))`, imported: "derive", deps: []string{"//third_party:derive"}},
 		{name: "ambiguous", source: `rust_library(name="app",deps=["//existing:keep"])`, imported: "wire", deps: []string{"//existing:keep"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,8 +51,8 @@ func TestBazelCatalogResolution(t *testing.T) {
 			}
 			r := parsed.Rules[0]
 			l.Resolve(c, ix, nil, r, importData{names: []string{tc.imported}}, label.New("", "app", "app"))
-			if !reflect.DeepEqual(r.AttrStrings("deps"), tc.deps) || !reflect.DeepEqual(r.AttrStrings("proc_macro_deps"), tc.macros) {
-				t.Fatalf("got deps %v macros %v", r.AttrStrings("deps"), r.AttrStrings("proc_macro_deps"))
+			if !reflect.DeepEqual(attrDepStrings(r, "deps"), tc.deps) || !reflect.DeepEqual(attrDepStrings(r, "proc_macro_deps"), tc.macros) {
+				t.Fatalf("got deps %v macros %v", attrDepStrings(r, "deps"), attrDepStrings(r, "proc_macro_deps"))
 			}
 		})
 	}

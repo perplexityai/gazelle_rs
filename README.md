@@ -190,7 +190,9 @@ Cargo `crate-type` declarations do not currently select these output kinds.
 
 Explicit rules with literal sources and crate roots retain their names and crate names.
 Unrelated attributes survive Gazelle's merge.
-Computed `srcs` remain unmanaged; computed `deps`/`proc_macro_deps` are preserved, including custom `select` conditions and helper calls.
+Computed `srcs` remain unmanaged; helper calls and other computed `deps`/`proc_macro_deps` expressions remain preserved.
+Literal `select({...})` calls (alone or combined with a literal list via `+`) keep their `select` branches verbatim while Gazelle manages the unconditional list and skips duplicating labels already listed inside `select` in either `deps` or `proc_macro_deps`.
+Targets with `select({...})` dependencies still require an explicit `rust_test` target instead of auto-generating a unit test.
 Gazelle's `# keep` comments remain available for hand-maintained values.
 Failed parsing, missing modules, and source graphs crossing Bazel package boundaries leave the affected target unchanged and produce diagnostics.
 

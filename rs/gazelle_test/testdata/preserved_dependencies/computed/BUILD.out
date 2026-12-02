@@ -1,5 +1,6 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_test.bzl", "rust_test")
+load("//config:deps.bzl", "platform_deps")
 
 rust_library(
     name = "lib",
@@ -9,7 +10,7 @@ rust_library(
     crate_root = "lib.rs",
     edition = "2021",
     proc_macro_deps = ["//old:derive"],
-    deps = select({"//conditions:default": ["//old:dependency"]}),
+    deps = platform_deps(),
 )
 
 rust_test(
@@ -17,5 +18,5 @@ rust_test(
     aliases = {"//old:dependency": "old_alias"},
     crate = ":lib",
     proc_macro_deps = ["//old:test_derive"],
-    deps = select({"//conditions:default": ["//old:dependency"]}),
+    deps = platform_deps(),
 )

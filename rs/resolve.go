@@ -70,7 +70,7 @@ func (*rustLang) Resolve(c *config.Config, ix *resolve.RuleIndex, _ *repo.Remote
 				candidates := cargo.candidates(from.Pkg, name)
 				if len(candidates) > 1 {
 					var selected []externalCrate
-					for _, value := range append(r.AttrStrings("deps"), r.AttrStrings("proc_macro_deps")...) {
+					for _, value := range append(attrDepStrings(r, "deps"), attrDepStrings(r, "proc_macro_deps")...) {
 						parsed, err := label.Parse(value)
 						if err != nil {
 							continue
@@ -102,7 +102,7 @@ func (*rustLang) Resolve(c *config.Config, ix *resolve.RuleIndex, _ *repo.Remote
 			}
 			if len(hits) > 1 {
 				selected := -1
-				existing := append(r.AttrStrings("deps"), r.AttrStrings("proc_macro_deps")...)
+				existing := append(attrDepStrings(r, "deps"), attrDepStrings(r, "proc_macro_deps")...)
 				if crate := r.AttrString("crate"); crate != "" {
 					existing = append(existing, crate)
 				}
@@ -189,18 +189,150 @@ func (*rustLang) Resolve(c *config.Config, ix *resolve.RuleIndex, _ *repo.Remote
 	if aliasesChanged {
 		r.SetAttr("aliases", aliasValue{rule.ExprFromValue(aliases)})
 	}
-	for attr, values := range map[string]map[string]bool{"deps": deps, "proc_macro_deps": macros} {
+	parsedDeps := map[string]parsedDeps{
+		"deps":            parseDepsExpr(r.Attr("deps")),
+		"proc_macro_deps": parseDepsExpr(r.Attr("proc_macro_deps")),
+	}
+	inSelect := map[string]bool{}
+	for _, parsed := range parsedDeps {
+		if !parsed.ok {
+			continue
+		}
+		for _, sel := range parsed.selects {
+			dict := sel.List[0].(*build.DictExpr)
+			for _, kv := range dict.List {
+				for _, el := range kv.Value.(*build.ListExpr).List {
+					inSelect[normalizeDepLabel(el.(*build.StringExpr).Value, from)] = true
+				}
+			}
+		}
+	}
+	for _, entry := range []struct {
+		attr   string
+		values map[string]bool
+	}{
+		{attr: "deps", values: deps},
+		{attr: "proc_macro_deps", values: macros},
+	} {
+		parsed := parsedDeps[entry.attr]
+		if !parsed.ok {
+			continue
+		}
 		var list []string
-		for value := range values {
+		for value := range entry.values {
+			if inSelect[normalizeDepLabel(value, from)] {
+				continue
+			}
 			list = append(list, value)
 		}
 		sort.Strings(list)
-		if len(list) > 0 {
-			r.SetAttr(attr, list)
-		} else {
-			r.DelAttr(attr)
+		if len(parsed.selects) == 0 {
+			if len(list) > 0 {
+				r.SetAttr(entry.attr, list)
+			} else {
+				r.DelAttr(entry.attr)
+			}
+			continue
+		}
+		r.SetAttr(entry.attr, selectDepsValue{list: list, selects: parsed.selects})
+	}
+}
+
+func normalizeDepLabel(raw string, from label.Label) string {
+	if parsed, err := label.Parse(raw); err == nil {
+		return parsed.Abs(from.Repo, from.Pkg).String()
+	}
+	return raw
+}
+
+func mergeStringList(generated []string, existing *build.ListExpr) *build.ListExpr {
+	genSet := make(map[string]bool, len(generated))
+	for _, value := range generated {
+		genSet[value] = true
+	}
+	seen := make(map[string]bool, len(generated))
+	var items []*build.StringExpr
+	if existing != nil {
+		for _, el := range existing.List {
+			str, ok := el.(*build.StringExpr)
+			if !ok {
+				continue
+			}
+			if rule.ShouldKeep(str) || genSet[str.Value] {
+				if !seen[str.Value] {
+					items = append(items, str)
+					seen[str.Value] = true
+				}
+			}
 		}
 	}
+	for _, value := range generated {
+		if !seen[value] {
+			items = append(items, &build.StringExpr{Value: value})
+			seen[value] = true
+		}
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].Value < items[j].Value
+	})
+	exprs := make([]build.Expr, len(items))
+	for i, item := range items {
+		exprs[i] = item
+	}
+	out := &build.ListExpr{List: exprs}
+	if existing != nil {
+		out.Comments = existing.Comments
+		out.ForceMultiLine = existing.ForceMultiLine
+	}
+	return out
+}
+
+func buildSelectDepsExpr(base *build.ListExpr, selects []*build.CallExpr) build.Expr {
+	var expr build.Expr
+	if base != nil && len(base.List) > 0 {
+		expr = base
+	}
+	for _, sel := range selects {
+		if expr == nil {
+			expr = sel
+		} else {
+			expr = &build.BinaryExpr{X: expr, Op: "+", Y: sel}
+		}
+	}
+	return expr
+}
+
+// selectDepsValue merges Gazelle-managed unconditional dependencies with
+// user-owned literal select() calls while preserving `# keep` items and comments.
+type selectDepsValue struct {
+	list    []string
+	selects []*build.CallExpr
+}
+
+func (v selectDepsValue) BzlExpr() build.Expr {
+	var base *build.ListExpr
+	if len(v.list) > 0 {
+		base = rule.ExprFromValue(v.list).(*build.ListExpr)
+	}
+	return buildSelectDepsExpr(base, v.selects)
+}
+
+func (v selectDepsValue) Merge(other build.Expr) build.Expr {
+	if other == nil {
+		return v.BzlExpr()
+	}
+	if rule.ShouldKeep(other) {
+		return other
+	}
+	parsed := parseDepsExpr(other)
+	if !parsed.ok || len(parsed.selects) == 0 {
+		return v.BzlExpr()
+	}
+	base := mergeStringList(v.list, parsed.base)
+	return buildSelectDepsExpr(base, parsed.selects)
 }
 
 func crateAliases(r *rule.Rule) (map[string]string, bool) {
