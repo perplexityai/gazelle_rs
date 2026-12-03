@@ -22,7 +22,10 @@ func (*rustLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resolve
 	}
 	specs := []resolve.ImportSpec{{Lang: languageName, Imp: name}}
 	if kind == "rust_proc_macro" {
-		specs = append(specs, resolve.ImportSpec{Lang: languageName, Imp: "proc-macro:" + name})
+		specs = append(specs,
+			resolve.ImportSpec{Lang: languageName, Imp: "proc-macro:" + name},
+			resolve.ImportSpec{Lang: languageName, Imp: "proc-macro-label:" + label.New("", f.Pkg, r.Name()).String()},
+		)
 	}
 	return specs
 }
@@ -42,25 +45,38 @@ func (*rustLang) Resolve(c *config.Config, ix *resolve.RuleIndex, _ *repo.Remote
 		dep, overridden := resolve.FindRuleWithOverride(c, spec, languageName)
 		isMacro := false
 		externalName := ""
-		if !overridden && cargo != nil {
-			var renamed []externalCrate
+		if !overridden && len(aliases) > 0 {
+			var matched []aliasMatch
 			for value, imported := range aliases {
-				if imported == name {
-					parsed, err := label.Parse(value)
-					if err == nil {
-						if candidate, ok := cargo.byLabel[parsed.Abs(from.Repo, from.Pkg).String()]; ok {
-							renamed = appendCrate(renamed, candidate)
-						}
+				if imported != name {
+					continue
+				}
+				parsed, err := label.Parse(value)
+				if err != nil {
+					continue
+				}
+				abs := parsed.Abs(from.Repo, from.Pkg)
+				if cargo != nil {
+					if candidate, ok := cargo.byLabel[abs.String()]; ok {
+						matched = appendAliasMatch(matched, aliasMatch{
+							label:        candidate.label,
+							macro:        candidate.macro,
+							externalName: candidate.name,
+						})
+						continue
 					}
 				}
+				if abs.Repo == from.Repo {
+					matched = appendAliasMatch(matched, aliasMatch{label: abs})
+				}
 			}
-			if len(renamed) > 1 {
+			if len(matched) > 1 {
 				unresolved = true
 				diagnostic(c, "gazelle_rs: %s: ambiguous alias for crate %q", from.String(), name)
 				continue
 			}
-			if len(renamed) == 1 {
-				dep, isMacro, externalName = renamed[0].label, renamed[0].macro, renamed[0].name
+			if len(matched) == 1 {
+				dep, isMacro, externalName = matched[0].label, matched[0].macro, matched[0].externalName
 				overridden = true
 			}
 		}
@@ -176,6 +192,13 @@ func (*rustLang) Resolve(c *config.Config, ix *resolve.RuleIndex, _ *repo.Remote
 				isMacro = true
 			}
 		}
+		if !isMacro && dep.Repo == from.Repo {
+			for _, hit := range ix.FindRulesByImportWithConfig(c, resolve.ImportSpec{Lang: languageName, Imp: "proc-macro-label:" + label.New("", dep.Pkg, dep.Name).String()}, languageName) {
+				if hit.Label.Equal(dep) {
+					isMacro = true
+				}
+			}
+		}
 		if isMacro || getConfig(c).procMacros[name] {
 			macros[value] = true
 		} else {
@@ -243,6 +266,21 @@ func normalizeDepLabel(raw string, from label.Label) string {
 		return parsed.Abs(from.Repo, from.Pkg).String()
 	}
 	return raw
+}
+
+type aliasMatch struct {
+	label        label.Label
+	macro        bool
+	externalName string
+}
+
+func appendAliasMatch(items []aliasMatch, item aliasMatch) []aliasMatch {
+	for _, existing := range items {
+		if existing.label.Equal(item.label) {
+			return items
+		}
+	}
+	return append(items, item)
 }
 
 func mergeStringList(generated []string, existing *build.ListExpr) *build.ListExpr {

@@ -49,6 +49,7 @@ go_test(
         "generate_test.go",
         "lockfile_test.go",
         "mappings_test.go",
+        "resolve_test.go",
     ],
     embed = [":rs"],
     visibility = ["//.github/ci:__pkg__"],
