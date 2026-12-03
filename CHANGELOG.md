@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/perplexityai/gazelle_rs/compare/v1.4.0...v1.5.0) (2026-12-03)
+
+
+### Features
+
+* **rs:** resolve first-party crate aliases and detect aliased proc macros ([64cf8cc](https://github.com/perplexityai/gazelle_rs/commit/64cf8ccdcf5a8692c53a23f249dfe21c535a7ed5))
+
 ## [1.4.0](https://github.com/perplexityai/gazelle_rs/compare/v1.3.0...v1.4.0) (2026-12-02)
 
 
